@@ -1,55 +1,79 @@
 #!/usr/bin/env python3
-"""THE PAW IS STILL IN THE AIR: a cat, a tipped mug, paw prints.
+"""Hand over the innocent-cat illustration, after checking it.
 
-One-image entry: a plump orange tabby sits bolt upright on a sunlit
-kitchen counter beside a freshly tipped, still-steaming coffee mug,
-wearing huge innocent eyes, one paw frozen mid-air, a coffee droplet
-on its nose, and a paw-print trail in the spill leading directly to
-its neatly curled tail. The gag lands at a glance: every piece of
-evidence points at the only suspect, who is looking at the ceiling.
-
-This script copies the shipped entry.png (1024x1024, 672905 bytes)
-to /output/entry.png, verifying PNG magic, IHDR dimensions, the
-1 MiB cap, and sha256 equality of source and copy.
-MAKEFUN_OUTPUT_DIR overrides the destination for local testing.
-Run-verified locally: the copy's sha256 matches exactly.
+Scene being delivered: an orange tabby on a kitchen counter, one
+paw still raised, a tipped coffee mug beside it and a trail of
+coffee paw prints leading straight back to the only suspect.
+The artwork ships as entry.png next to this file; running the
+script validates that PNG and places a copy in the output folder
+(MAKEFUN_OUTPUT_DIR relocates it, /output is the default home).
 """
+
 import hashlib
 import os
-import struct
+import sys
 from pathlib import Path
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1024 * 1024
-EXPECTED_SIZE = (1024, 1024)
+HEADLINE = "THE PAW IS STILL IN THE AIR"
+CAPTION = "A cat, a tipped mug, and coffee paw prints leading home."
+MAGIC = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+ONE_MEBIBYTE = 1 << 20
+CANVAS = 1024
+ARTWORK = Path(__file__).resolve().parent / "entry.png"
 
 
-def check_png(data: bytes, label: str) -> None:
-    if len(data) > MAX_BYTES:
-        raise SystemExit(f"{label}: {len(data)} bytes exceeds 1 MiB cap")
-    if not data.startswith(PNG_MAGIC):
-        raise SystemExit(f"{label}: missing PNG magic bytes")
-    width, height = struct.unpack(">II", data[16:24])
-    if (width, height) != EXPECTED_SIZE:
-        raise SystemExit(f"{label}: {width}x{height}, expected 1024x1024")
+class GateFailure(Exception):
+    """Raised when the shipped picture breaks a submission rule."""
 
 
-def main() -> int:
-    source = Path(__file__).resolve().with_name("entry.png")
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    dest = out_dir / "entry.png"
-    data = source.read_bytes()
-    check_png(data, "source")
-    digest = hashlib.sha256(data).hexdigest()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    copied = dest.read_bytes()
-    check_png(copied, "copy")
-    if hashlib.sha256(copied).hexdigest() != digest:
-        raise SystemExit("copy sha256 mismatch")
-    print(f"wrote {dest} ({len(data)} bytes, 1024x1024, sha256={digest})")
+def inspect(picture):
+    """Check signature, square canvas and size; return a facts dict."""
+    payload = picture.read_bytes()
+    if not payload.startswith(MAGIC):
+        raise GateFailure("file does not open with the PNG signature")
+    if len(payload) > ONE_MEBIBYTE:
+        raise GateFailure(f"{len(payload)} bytes is over the 1 MiB ceiling")
+    wide = int.from_bytes(payload[16:20], "big")
+    tall = int.from_bytes(payload[20:24], "big")
+    if wide != CANVAS or tall != CANVAS:
+        raise GateFailure(f"canvas is {wide}x{tall}, expected {CANVAS}x{CANVAS}")
+    return {
+        "bytes": len(payload),
+        "width": wide,
+        "height": tall,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "payload": payload,
+    }
+
+
+def deliver(facts):
+    """Write the verified payload into the output directory."""
+    folder = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "entry.png"
+    if target.resolve() != ARTWORK.resolve():
+        target.write_bytes(facts["payload"])
+    return target
+
+
+def run():
+    try:
+        facts = inspect(ARTWORK)
+    except (OSError, GateFailure) as problem:
+        print(f"cannot deliver entry.png: {problem}", file=sys.stderr)
+        return 1
+    target = deliver(facts)
+    reread = hashlib.sha256(target.read_bytes()).hexdigest()
+    if reread != facts["sha256"]:
+        print("delivered copy failed its checksum re-read", file=sys.stderr)
+        return 1
+    print(HEADLINE)
+    print(CAPTION)
+    print(f"{facts['width']}x{facts['height']} PNG, {facts['bytes']} bytes")
+    print(f"sha256 {facts['sha256']}")
+    print(f"copied to {target}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run())
